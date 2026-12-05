@@ -17,6 +17,11 @@ ArgoCD watches it and keeps the `hello-app` namespace in sync with it.
 
 Jenkins does not watch this repo, so its commits don't trigger new builds.
 
+> **Always run `git pull --rebase` before editing: Jenkins commits here too.**
+> Otherwise `git push` is rejected with `the remote contains work that you do not have locally`.
+> `--rebase` puts your commit on top of Jenkins' commits and keeps the history a straight line,
+> with no merge commits in the deployment log.
+
 ## How ArgoCD deploys it
 The ArgoCD `Application` is defined in
 [terraform-k3s-cicd-lab/argocd](https://github.com/MosheBittan/terraform-k3s-cicd-lab/tree/main/argocd):
@@ -27,6 +32,7 @@ The ArgoCD `Application` is defined in
 ## Rollback
 Revert the commit that introduced the bad version:
 ```bash
+git pull --rebase
 git revert <commit-sha>
 git push
 ```
