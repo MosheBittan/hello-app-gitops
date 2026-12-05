@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: hello-app
-          image: docker.io/moshebittan/hello-app:469f077
+          image: docker.io/moshebittan/hello-app:c065921
           ports:
             - name: http              # שם לפורט, כדי שה-probes יפנו אליו בשם
               containerPort: 8080
