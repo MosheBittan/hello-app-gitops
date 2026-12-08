@@ -1,52 +1,106 @@
 # hello-app-gitops
 
-Kubernetes manifests for [hello-app](https://github.com/MosheBittan/hello-app).
-This repo is the **single source of truth** for what runs in the cluster:
-ArgoCD watches it and keeps the `hello-app` namespace in sync with it.
+The **desired state** for the apps of the [terraform-k3s-cicd-lab](https://github.com/MosheBittan/terraform-k3s-cicd-lab) project. Argo CD watches this repo and keeps the cluster in sync with it.
 
-## What's here
-| File | Resource | Notes |
-|---|---|---|
-| `deployment.yaml` | Deployment | 2 replicas, probes, resource limits, hardened `securityContext` |
-| `service.yaml` | Service (NodePort) | `30082` (node) → `80` (service) → `8080` (container) |
+---
 
-## Who changes this repo
-- **Jenkins** updates the image tag in `deployment.yaml` after every successful build
-  (commits authored by "Jenkins CI"). The commit history is therefore a log of every deployment.
-- **People** change everything else: replicas, resources, probes, new resources.
+## Structure
 
-Jenkins does not watch this repo, so its commits don't trigger new builds.
+```
+hello-app-gitops/
+├── charts/
+│   └── web-app/                  # one generic chart, shared by all apps
+│       ├── Chart.yaml
+│       ├── values.yaml           # defaults
+│       └── templates/
+│           ├── deployment.yaml
+│           └── service.yaml
+└── apps/
+    └── hello-app/
+        └── values.yaml           # only what is specific to hello-app
+```
 
-> **Always run `git pull --rebase` before editing: Jenkins commits here too.**
-> Otherwise `git push` is rejected with `the remote contains work that you do not have locally`.
-> `--rebase` puts your commit on top of Jenkins' commits and keeps the history a straight line,
-> with no merge commits in the deployment log.
+**One generic chart, one values file per app.** Every web app needs the same Deployment + Service, probes, and security settings. What differs — image, replicas, ports, probe path — lives in `apps/<name>/values.yaml`, which overrides the chart defaults.
 
-## How ArgoCD deploys it
-The ArgoCD `Application` is defined in
-[terraform-k3s-cicd-lab/argocd](https://github.com/MosheBittan/terraform-k3s-cicd-lab/tree/main/argocd):
-- `automated` sync: every commit here is deployed, usually within ~3 minutes
-- `selfHeal`: manual changes in the cluster are reverted to match Git
-- `prune`: resources deleted from Git are deleted from the cluster
+---
 
-## Rollback
-Revert the commit that introduced the bad version:
+## How Argo CD uses it
+
+```yaml
+source:
+  path: charts/web-app                  # contains Chart.yaml → Argo CD switches to Helm mode
+  helm:
+    releaseName: hello-app              # becomes {{ .Release.Name }}: names and labels
+    valueFiles:
+      - ../../apps/hello-app/values.yaml  # relative to `path`, must stay inside the repo
+```
+
+Argo CD renders the chart with `helm template` and applies the result itself. There is **no Helm release**, so `helm ls -n hello-app` is empty. Changes go through Git only; `selfHeal` reverts manual changes.
+
+---
+
+## Chart Design
+
+| Decision | Why |
+|---|---|
+| `image.repository` and `image.tag` default to `null` + `required` in the template | Rendering fails with a clear message instead of producing `image: ":"` |
+| `service.type` defaults to `ClusterIP` | Internal by default — exposing an app is an explicit choice |
+| `resources` has default requests and limits | No pod ever runs without a memory ceiling |
+| `securityContext` is fixed in the template, not in values | Secure by default: an app cannot weaken it (non-root, no privilege escalation, drop ALL, seccomp RuntimeDefault) |
+| `nodePort` rendered only when `type: NodePort` and a port is set | Kubernetes rejects a `nodePort` on a ClusterIP Service |
+| Ports referenced by name (`http`) | One source of truth: change `containerPort`, and the Service and probes follow |
+| `toYaml .Values.resources \| nindent 12` | The whole block passes through; apps can add fields without changing the template |
+
+---
+
+## Image Tag Updates
+
+Jenkins updates **only** the tag of its own app:
+
+```yaml
+image:
+  repository: docker.io/moshebittan/hello-app
+  tag: "9876fca"      # quoted: a SHA like 1234567 or 12e4567 would otherwise be parsed as a number
+```
+
+Jenkins commits to this repo, so always pull before pushing:
+
 ```bash
 git pull --rebase
-git revert <commit-sha>
 git push
 ```
-ArgoCD deploys the previous image tag. No `kubectl` needed.
 
-## Security
-The Deployment refuses to run anything that doesn't meet these rules:
-- `runAsNonRoot: true`
-- `allowPrivilegeEscalation: false`
-- `capabilities.drop: ["ALL"]`
-- `seccompProfile: RuntimeDefault`
-- CPU/memory `requests` and `limits` on every container
+**Rollback:** `git revert` the Jenkins commit — Git stays the source of truth.
 
-## Health checks
-- `readinessProbe` on `/`: a pod receives traffic only when nginx answers,
-  which makes rolling updates zero-downtime.
-- `livenessProbe` on `/`: restarts a stuck container after 3 consecutive failures.
+---
+
+## Adding a New App
+
+1. Create `apps/<new-app>/values.yaml` with its image, tag, and anything else that differs.
+2. Create an Argo CD Application in the Terraform repo: copy `argocd/hello-app-application.yaml` and change `name`, `releaseName`, and `valueFiles`.
+3. In the new app's repo, copy the `Jenkinsfile` and set `APP_NAME`.
+
+The chart itself does not change.
+
+---
+
+## Testing Locally
+
+```bash
+# Static checks
+helm lint charts/web-app -f apps/hello-app/values.yaml
+
+# Render the exact YAML Argo CD will apply (nothing is deployed)
+helm template hello-app charts/web-app -f apps/hello-app/values.yaml
+
+# Experiments with --set (the file is not changed)
+helm template hello-app charts/web-app -f apps/hello-app/values.yaml --set image.tag=null              # fails: required
+helm template hello-app charts/web-app -f apps/hello-app/values.yaml --set service.type=ClusterIP     # no nodePort line
+helm template api-app   charts/web-app -f apps/hello-app/values.yaml                                 # all names follow the release
+```
+
+### Things to know
+
+- **`null` in an app values file deletes the key** from the chart defaults — it does not mean "use the default".
+- **`toYaml` sorts keys alphabetically** (`limits` before `requests`) — a cosmetic difference only.
+- **End files with a newline.** Without it, `cat` of several files glues lines together.
