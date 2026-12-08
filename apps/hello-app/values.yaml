@@ -1,0 +1,14 @@
+# hello-app overrides. Jenkins updates image.tag on every build.
+
+replicaCount: 3
+
+image:
+  repository: docker.io/moshebittan/hello-app
+  tag: "d6903c5"
+
+service:
+  type: NodePort
+  nodePort: 30082
+
+probes:
+  path: /               # nginx has no /health endpoint

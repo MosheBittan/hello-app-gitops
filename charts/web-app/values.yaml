@@ -1,0 +1,27 @@
+# Defaults for every app using this chart.
+# Each app overrides only what it needs in apps/<name>/values.yaml
+
+replicaCount: 1
+
+image:
+  repository: null      # required: every app sets its own
+  tag: null             # required: updated by Jenkins
+  pullPolicy: IfNotPresent
+
+containerPort: 8080     # non-root containers can't bind ports below 1024
+
+service:
+  type: ClusterIP       # internal by default, exposing is an explicit choice
+  port: 80
+  nodePort: null
+
+probes:
+  path: /health
+
+resources:              # defaults so no pod ever runs without limits
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    cpu: 100m
+    memory: 64Mi
