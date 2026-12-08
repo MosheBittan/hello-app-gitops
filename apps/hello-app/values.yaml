@@ -4,7 +4,7 @@ replicaCount: 3
 
 image:
   repository: docker.io/moshebittan/hello-app
-  tag: "db1e38a"
+  tag: "37028a5"
 
 service:
   type: NodePort
